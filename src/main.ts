@@ -6,6 +6,13 @@ import { AppModule } from './app.module.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  app.enableCors({
+    origin: process.env.CORS_ORIGIN
+      ? process.env.CORS_ORIGIN.split(',').map((origin) => origin.trim())
+      : true,
+    exposedHeaders: ['Content-Disposition'],
+  });
+
   const config = new DocumentBuilder()
     .setTitle('SIGE Game Sales API')
     .setDescription('Documentação da API de vendas de jogos')
