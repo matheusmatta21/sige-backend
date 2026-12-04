@@ -20,42 +20,47 @@ export class SalesMapService {
         global_sales: true,
         other_sales: true,
       },
-      where: buildSalesWhere(filters),
+      where: buildSalesWhere(filters, { genre_id: { not: null } }),
+      orderBy: { _sum: { global_sales: 'desc' } },
     });
 
+    const ids = genreSales
+      .map((item) => item.genre_id)
+      .filter((id): id is number => id !== null);
+
+    if (ids.length === 0) {
+      return [];
+    }
+
     const genres = await this.prisma.dim_genres.findMany({
+      where: { id: { in: ids } },
       select: {
         id: true,
         name: true,
       },
     });
 
-    const genreSalesArray = [];
+    const genreNameById = new Map(genres.map((genre) => [genre.id, genre.name]));
 
-    for (const items of genreSales) {
-      for (const genre of genres) {
-        const finalObject = {
-          genre_name: '',
-          sales: {
-            na_sales: 0,
-            eu_sales: 0,
-            jp_sales: 0,
-            global_sales: 0,
-            other_sales: 0,
-          },
-        };
-        if (genre.id === items.genre_id) {
-          finalObject.genre_name = genre.name;
-          finalObject.sales.na_sales = Number(items._sum.na_sales);
-          finalObject.sales.eu_sales = Number(items._sum.eu_sales);
-          finalObject.sales.jp_sales = Number(items._sum.jp_sales);
-          finalObject.sales.global_sales = Number(items._sum.global_sales);
-          finalObject.sales.other_sales = Number(items._sum.other_sales);
-          genreSalesArray.push(finalObject);
-        }
+    return genreSales.flatMap((item) => {
+      const genreName =
+        item.genre_id !== null ? genreNameById.get(item.genre_id) : undefined;
+      if (!genreName) {
+        return [];
       }
-    }
 
-    return genreSalesArray.sort((a, b) => b.sales.global_sales - a.sales.global_sales);
+      return [
+        {
+          genre_name: genreName,
+          sales: {
+            na_sales: Number(item._sum.na_sales ?? 0),
+            eu_sales: Number(item._sum.eu_sales ?? 0),
+            jp_sales: Number(item._sum.jp_sales ?? 0),
+            global_sales: Number(item._sum.global_sales ?? 0),
+            other_sales: Number(item._sum.other_sales ?? 0),
+          },
+        },
+      ];
+    });
   }
 }

@@ -83,6 +83,102 @@ export class GamesService {
     }
   }
 
+  private parseFilterList(value?: string): string[] | undefined {
+    if (!value?.trim()) {
+      return undefined;
+    }
+
+    const items = value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    return items.length > 0 ? items : undefined;
+  }
+
+  private buildWhere(
+    publisher?: string,
+    genre?: string,
+    platform?: string,
+    rating?: string,
+    yearFrom?: number,
+    yearTo?: number,
+    criticMin?: number,
+    criticMax?: number,
+    search?: string,
+  ): Prisma.fact_game_salesWhereInput {
+    const publishers = this.parseFilterList(publisher);
+    const genres = this.parseFilterList(genre);
+    const platforms = this.parseFilterList(platform);
+    const ratings = this.parseFilterList(rating);
+    const trimmedSearch = search?.trim();
+
+    return {
+      ...(publishers
+        ? {
+            dim_publishers: {
+              name:
+                publishers.length === 1 ? publishers[0] : { in: publishers },
+            },
+          }
+        : {}),
+      ...(genres
+        ? {
+            dim_genres: {
+              name: genres.length === 1 ? genres[0] : { in: genres },
+            },
+          }
+        : {}),
+      ...(platforms
+        ? {
+            dim_platforms: {
+              name: platforms.length === 1 ? platforms[0] : { in: platforms },
+            },
+          }
+        : {}),
+      ...(ratings
+        ? {
+            dim_ratings: {
+              name: ratings.length === 1 ? ratings[0] : { in: ratings },
+            },
+          }
+        : {}),
+      ...(yearFrom !== undefined || yearTo !== undefined
+        ? {
+            year_of_release: {
+              ...(yearFrom !== undefined ? { gte: yearFrom } : {}),
+              ...(yearTo !== undefined ? { lte: yearTo } : {}),
+            },
+          }
+        : {}),
+      ...(criticMin !== undefined || criticMax !== undefined
+        ? {
+            critic_score: {
+              ...(criticMin !== undefined ? { gte: criticMin } : {}),
+              ...(criticMax !== undefined ? { lte: criticMax } : {}),
+            },
+          }
+        : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { name: { contains: trimmedSearch, mode: 'insensitive' } },
+              {
+                dim_publishers: {
+                  name: { contains: trimmedSearch, mode: 'insensitive' },
+                },
+              },
+              {
+                dim_genres: {
+                  name: { contains: trimmedSearch, mode: 'insensitive' },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+  }
+
   async getAll(
     publisher?: string,
     genre?: string,
@@ -102,85 +198,28 @@ export class GamesService {
     const pageSize = limit && limit > 0 ? limit : 10;
     const skip = (currentPage - 1) * pageSize;
     const orderBy = this.getOrderBy(sortBy, order);
-    const games = await this.prisma.fact_game_sales.findMany({
-      select: GAME_SELECT,
-      where: {
-        ...(publisher?.trim()
-          ? { dim_publishers: { name: publisher.trim() } }
-          : {}),
-        ...(genre?.trim() ? { dim_genres: { name: genre.trim() } } : {}),
-        ...(platform?.trim()
-          ? { dim_platforms: { name: platform.trim() } }
-          : {}),
-        ...(rating?.trim() ? { dim_ratings: { name: rating.trim() } } : {}),
-        year_of_release: {
-          gte: yearFrom,
-          lte: yearTo,
-        },
-        critic_score: {
-          gte: criticMin,
-          lte: criticMax,
-        },
-        ...(search?.trim()
-          ? {
-              OR: [
-                { name: { contains: search.trim(), mode: 'insensitive' } },
-                {
-                  dim_publishers: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-                {
-                  dim_genres: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-              ],
-            }
-          : {}),
-      },
-      orderBy,
-      take: pageSize,
-      skip: skip,
-    });
+    const where = this.buildWhere(
+      publisher,
+      genre,
+      platform,
+      rating,
+      yearFrom,
+      yearTo,
+      criticMin,
+      criticMax,
+      search,
+    );
 
-    const total = await this.prisma.fact_game_sales.count({
-      where: {
-        ...(publisher?.trim()
-          ? { dim_publishers: { name: publisher.trim() } }
-          : {}),
-        ...(genre?.trim() ? { dim_genres: { name: genre.trim() } } : {}),
-        ...(platform?.trim()
-          ? { dim_platforms: { name: platform.trim() } }
-          : {}),
-        ...(rating?.trim() ? { dim_ratings: { name: rating.trim() } } : {}),
-        year_of_release: {
-          gte: yearFrom,
-          lte: yearTo,
-        },
-        critic_score: {
-          gte: criticMin,
-          lte: criticMax,
-        },
-        ...(search?.trim()
-          ? {
-              OR: [
-                { name: { contains: search.trim(), mode: 'insensitive' } },
-                {
-                  dim_publishers: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-                {
-                  dim_genres: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-              ],
-            }
-          : {}),
-      },
-    });
+    const [games, total] = await Promise.all([
+      this.prisma.fact_game_sales.findMany({
+        select: GAME_SELECT,
+        where,
+        orderBy,
+        take: pageSize,
+        skip,
+      }),
+      this.prisma.fact_game_sales.count({ where }),
+    ]);
 
     return {
       data: games.map((game) => this.formatGame(game)),
@@ -202,44 +241,21 @@ export class GamesService {
     order?: 'asc' | 'desc',
   ): Promise<StreamableFile> {
     const orderBy = this.getOrderBy(sortBy, order);
+    const where = this.buildWhere(
+      publisher,
+      genre,
+      platform,
+      rating,
+      yearFrom,
+      yearTo,
+      criticMin,
+      criticMax,
+      search,
+    );
     const games = await this.prisma.fact_game_sales.findMany({
       select: GAME_SELECT,
-      where: {
-        ...(publisher?.trim()
-          ? { dim_publishers: { name: publisher.trim() } }
-          : {}),
-        ...(genre?.trim() ? { dim_genres: { name: genre.trim() } } : {}),
-        ...(platform?.trim()
-          ? { dim_platforms: { name: platform.trim() } }
-          : {}),
-        ...(rating?.trim() ? { dim_ratings: { name: rating.trim() } } : {}),
-        year_of_release: {
-          gte: yearFrom,
-          lte: yearTo,
-        },
-        critic_score: {
-          gte: criticMin,
-          lte: criticMax,
-        },
-        ...(search?.trim()
-          ? {
-              OR: [
-                { name: { contains: search.trim(), mode: 'insensitive' } },
-                {
-                  dim_publishers: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-                {
-                  dim_genres: {
-                    name: { contains: search.trim(), mode: 'insensitive' },
-                  },
-                },
-              ],
-            }
-          : {}),
-      },
-      orderBy: orderBy,
+      where,
+      orderBy,
     });
 
     const escapeCsv = (value: string | number | null | undefined) => {

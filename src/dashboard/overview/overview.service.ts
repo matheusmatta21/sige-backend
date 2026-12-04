@@ -29,49 +29,32 @@ export class OverviewService {
   async getTopGenreSales(
     filters: DashboardFiltersDTO = {},
   ): Promise<getTopGenreSalesDTO> {
-    const games = await this.prisma.fact_game_sales.findMany({
-      select: {
+    const [topGenre] = await this.prisma.fact_game_sales.groupBy({
+      by: ['genre_id'],
+      _sum: {
         global_sales: true,
-        dim_genres: { select: { name: true } },
       },
-      where: buildSalesWhere(filters),
+      where: buildSalesWhere(filters, { genre_id: { not: null } }),
+      orderBy: { _sum: { global_sales: 'desc' } },
+      take: 1,
     });
 
-    const formatted_games = [];
-    for (const game of games) {
-      formatted_games.push({
-        global_sales: Number(game.global_sales),
-        genre_name: game.dim_genres?.name,
-      });
-    }
-
-    const genre_array: any[] = [];
-
-    for (const game of games) {
-      if (!genre_array.includes(game.dim_genres?.name)) {
-        genre_array.push(game.dim_genres?.name);
-      }
-    }
-    const sales_array: any[] = [];
-
-    for (const genre of genre_array) {
-      const genreObject = {
-        genre_name: genre,
-        global_sales: 0,
-      };
-      for (const formattedGame of formatted_games) {
-        if (genre === formattedGame.genre_name) {
-          genreObject.global_sales += formattedGame.global_sales;
-        }
-      }
-      sales_array.push(genreObject);
-    }
-    return (
-      sales_array.sort((a, b) => b.global_sales - a.global_sales)[0] ?? {
+    if (!topGenre || topGenre.genre_id === null) {
+      return {
         genre_name: '',
         global_sales: 0,
-      }
-    );
+      };
+    }
+
+    const genre = await this.prisma.dim_genres.findUnique({
+      where: { id: topGenre.genre_id },
+      select: { name: true },
+    });
+
+    return {
+      genre_name: genre?.name ?? '',
+      global_sales: Number(topGenre._sum.global_sales ?? 0),
+    };
   }
 
   async getAverageScores(
@@ -119,17 +102,18 @@ export class OverviewService {
   async getSalesByRegion(
     filters: DashboardFiltersDTO = {},
   ): Promise<getSalesByRegionDTO> {
-    const totalSales = await this.getTotalGlobalSales(filters);
     const sales = await this.prisma.fact_game_sales.aggregate({
       _sum: {
         na_sales: true,
         eu_sales: true,
         jp_sales: true,
         other_sales: true,
+        global_sales: true,
       },
       where: buildSalesWhere(filters),
     });
 
+    const totalGlobalSales = Number(sales._sum.global_sales ?? 0);
     const formattedSales = {
       na_sales: Number(sales._sum.na_sales ?? 0),
       eu_sales: Number(sales._sum.eu_sales ?? 0),
@@ -138,31 +122,24 @@ export class OverviewService {
     };
 
     const toPercentage = (regionSales: number) =>
-      totalSales.global_sales > 0
-        ? (regionSales / totalSales.global_sales) * 100
-        : 0;
-
-    const naPercentage = toPercentage(formattedSales.na_sales);
-    const euPercentage = toPercentage(formattedSales.eu_sales);
-    const jpPercentage = toPercentage(formattedSales.jp_sales);
-    const otherPercentage = toPercentage(formattedSales.other_sales);
+      totalGlobalSales > 0 ? (regionSales / totalGlobalSales) * 100 : 0;
 
     return {
       na: {
         na_sales: formattedSales.na_sales,
-        na_percentage: naPercentage,
+        na_percentage: toPercentage(formattedSales.na_sales),
       },
       eu: {
         eu_sales: formattedSales.eu_sales,
-        eu_percentage: euPercentage,
+        eu_percentage: toPercentage(formattedSales.eu_sales),
       },
       jp: {
         jp_sales: formattedSales.jp_sales,
-        jp_percentage: jpPercentage,
+        jp_percentage: toPercentage(formattedSales.jp_sales),
       },
       other: {
         other_sales: formattedSales.other_sales,
-        other_percentage: otherPercentage,
+        other_percentage: toPercentage(formattedSales.other_sales),
       },
     };
   }
@@ -170,39 +147,51 @@ export class OverviewService {
   async getTop5PlatformsByTotalSales(
     filters: DashboardFiltersDTO = {},
   ): Promise<GetTop5PlatformsBySalesDTO[]> {
-    const platformSalesIds = await this.prisma.fact_game_sales.groupBy({
+    const platformSales = await this.prisma.fact_game_sales.groupBy({
       by: ['platform_id'],
       _sum: {
         global_sales: true,
       },
       where: buildSalesWhere(filters, { platform_id: { not: null } }),
+      orderBy: { _sum: { global_sales: 'desc' } },
+      take: 5,
     });
 
+    const ids = platformSales
+      .map((item) => item.platform_id)
+      .filter((id): id is number => id !== null);
+
+    if (ids.length === 0) {
+      return [];
+    }
+
     const platforms = await this.prisma.dim_platforms.findMany({
+      where: { id: { in: ids } },
       select: {
         id: true,
         name: true,
       },
     });
 
-    const platformSalesArray = [];
+    const platformNameById = new Map(
+      platforms.map((platform) => [platform.id, platform.name]),
+    );
 
-    for (const item of platformSalesIds) {
-      const finalObject = {
-        platform_name: '',
-        global_sales: 0,
-      };
-      for (const platform of platforms) {
-        if (item.platform_id === platform.id) {
-          finalObject.platform_name = platform.name;
-          finalObject.global_sales = Number(item._sum.global_sales);
-          platformSalesArray.push(finalObject);
-        }
+    return platformSales.flatMap((item) => {
+      const platformName =
+        item.platform_id !== null
+          ? platformNameById.get(item.platform_id)
+          : undefined;
+      if (!platformName) {
+        return [];
       }
-    }
 
-    return platformSalesArray
-      .sort((a, b) => b.global_sales - a.global_sales)
-      .slice(0, 5);
+      return [
+        {
+          platform_name: platformName,
+          global_sales: Number(item._sum.global_sales ?? 0),
+        },
+      ];
+    });
   }
 }

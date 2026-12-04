@@ -59,6 +59,10 @@ export class RankingsService {
       .map((item) => item[groupByField] as number)
       .filter((id) => id !== null);
 
+    if (ids.length === 0) {
+      return [];
+    }
+
     let idNamed: { id: number; name: string }[] = [];
 
     switch (groupByField) {
@@ -86,7 +90,6 @@ export class RankingsService {
     }
 
     const nameById = new Map(idNamed.map((item) => [item.id, item.name]));
-    console.log(nameById);
 
     return salesGroup.map((item) => {
       const id = item[groupByField] as number;
@@ -122,7 +125,16 @@ export class RankingsService {
       take: limit,
     });
 
+    const ids = result
+      .map((item) => item.publisher_id)
+      .filter((id): id is number => id !== null);
+
+    if (ids.length === 0) {
+      return [];
+    }
+
     const publisherNames = await this.prisma.dim_publishers.findMany({
+      where: { id: { in: ids } },
       select: {
         id: true,
         name: true,
