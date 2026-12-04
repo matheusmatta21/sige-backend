@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.vscode
+.agents
+.env
+.env.*
+docker-compose.yml
+etl.py
+requirements.txt
+Video_Games.csv
+*.pdf
+*.pptx
+test
+coverage
