@@ -14,7 +14,15 @@ export class PrismaService
       throw new Error('DATABASE_URL não está definida no arquivo .env');
     }
 
-    const adapter = new PrismaPg({ connectionString });
+    const parsedMax = Number(process.env.DB_POOL_MAX);
+    const max = Number.isInteger(parsedMax) && parsedMax > 0 ? parsedMax : 5;
+
+    const adapter = new PrismaPg({
+      connectionString,
+      max,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    });
     super({ adapter });
   }
 
